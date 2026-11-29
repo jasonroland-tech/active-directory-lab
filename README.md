@@ -49,6 +49,29 @@ OUs organize people and target policy. Security groups grant access. A nurse liv
 
 ---
 
+## Prerequisites
+
+| Need | Details |
+| --- | --- |
+| Azure subscription | A free or pay as you go subscription. One D2as v5 VM with auto shutdown keeps cost low |
+| Your public IP | So the NSG can allow RDP from you only |
+| RDP client | Windows App or Remote Desktop on Mac, built in on Windows |
+| Entra tenant | Its `onmicrosoft.com` domain becomes the users' UPN suffix for Lab 2 |
+| Software | None to install. Both scripts run in Windows PowerShell on the server |
+
+## Naming conventions
+
+| Item | Pattern | Example |
+| --- | --- | --- |
+| Resource group | `rg-<purpose>` | `rg-iam-lab` |
+| Domain controller | `DC<number>` | `DC01` |
+| Domain and NetBIOS name | `<name>.local` / `<NAME>` | `lab.local` / `LAB` |
+| Root OU, then one OU per department | `OU=Hospital,OU=<Department>` | `OU=Clinical,OU=Hospital` |
+| Department security groups | `GG-<Department>` | `GG-Clinical` |
+| Usernames | first initial + last name | `aadams` |
+
+---
+
 ## How it works
 
 ### 1. Build the server safely and cheaply
@@ -62,6 +85,13 @@ Windows Server 2025 on a D2as v5 VM with a **static private IP**, RDP allowed **
 
 ### 2. Promote it to a domain controller
 [`Install-LabDomainController.ps1`](scripts/Install-LabDomainController.ps1) installs AD DS and creates the forest `lab.local`. The recovery (DSRM) password is typed at runtime and never stored.
+
+```powershell
+# The core of Install-LabDomainController.ps1: one forest, DNS on the same server.
+# $dsrm comes from Read-Host -AsSecureString, so the recovery password is never saved.
+Install-ADDSForest -DomainName $DomainName -DomainNetbiosName $NetbiosName `
+    -InstallDns -SafeModeAdministratorPassword $dsrm -Force
+```
 
 <img src="screenshots/04-server-manager.png" width="850" alt="Server Manager showing AD DS and DNS roles">
 
@@ -79,6 +109,18 @@ Signed in as a domain account and checked the domain with `Get-ADDomain` and `wh
 
 ### 5. Preview every change before making it
 [`New-LabUsers.ps1`](scripts/New-LabUsers.ps1) with `-WhatIf` prints every OU, group, user and manager link it *would* create, without touching the directory. Same habit as `terraform plan` in Lab 6.
+
+```powershell
+# Dry run: prints every change, makes none
+.\scripts\New-LabUsers.ps1 -UpnSuffix <yourtenant>.onmicrosoft.com -WhatIf
+```
+
+Each user comes from one row of [`data/lab_users.csv`](data/lab_users.csv):
+
+```text
+EmployeeId,FirstName,LastName,SamAccountName,Department,Title,OU,ManagerTitle
+E1001,Ava,Adams,aadams,Clinical,Registered Nurse,Clinical,Nurse Manager
+```
 
 <img src="screenshots/08-new-labusers-whatif-ous-groups.png" width="850" alt="WhatIf output for OUs and groups">
 
@@ -107,6 +149,18 @@ The real run created all 40 users with departments, titles, managers and group m
 
 ---
 
+## Verification checklist
+
+- [x] VM has a static private IP and RDP is allowed from my IP only
+- [x] Auto shutdown is set for 11 PM
+- [x] DC01 is promoted and `lab.local` exists (`Get-ADDomain`)
+- [x] VNet DNS points at DC01
+- [x] `-WhatIf` output reviewed before the real run
+- [x] 40 users created with departments, titles, managers and `GG-*` groups
+- [x] JSON run log written
+
+---
+
 ## Troubleshooting and lessons learned
 
 - **The cheapest VM sizes aren't offered on every subscription.** B2s and D2s v3 returned `NotAvailableForSubscription`; D2as v5 worked. (The same thing happened again in Lab 8.)
@@ -114,6 +168,17 @@ The real run created all 40 users with departments, titles, managers and group m
 - **Dry runs should still log.** My first `-WhatIf` run printed "log written" but skipped the file, because `-WhatIf` also applied to the log writes. Fixed with `-WhatIf:$false` on those two lines.
 
 ---
+
+## Cleanup
+
+Labs 2 and 3 build on this domain, so between sessions just **stop** DC01 (auto shutdown does this nightly). When the whole hybrid series is finished:
+
+1. Remove Cloud Sync first (see [Lab 2](https://github.com/jasonroland-tech/hybrid-identity-lab#cleanup)) so Entra isn't left syncing from a server that's gone.
+2. Delete the resource group, which removes the VM, disk, NIC, NSG and VNet together:
+
+```bash
+az group delete --name rg-iam-lab
+```
 
 ## What I'd do in production
 
